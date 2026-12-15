@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import types
 import cv2
 import joblib
 import numpy as np
@@ -7,6 +8,13 @@ import streamlit as st
 from skimage.feature import hog, local_binary_pattern
 
 BASE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BASE_DIR.parent
+NUMERICAL_DIR = ROOT_DIR / "part_a_numerical" / "models"
+FLOWERS_DIR = ROOT_DIR / "part_b_flowers" / "models"
+TEXT_DIR = ROOT_DIR / "part_c_text" / "models"
+sys.path.insert(0, str(ROOT_DIR / "part_c_text" / "notebooks"))
+
+import text_preprocessing
 
 IMAGE_SIZE = (128, 128)
 CROP_RATIO = 0.8
@@ -88,14 +96,10 @@ def load_bundle(file_path):
     return joblib.load(file_path)
 
 
-def model_file(path):
-    return BASE_DIR / path
-
-
 def show_missing_model(path, section_name):
     st.warning(
         f"The {section_name} model file was not found:\n\n"
-        f"{path.relative_to(BASE_DIR) if path.is_relative_to(BASE_DIR) else path}"
+        f"{path}"
     )
     st.info(
         "Put the saved model in the project folder shown in the setup guide. "
@@ -263,9 +267,9 @@ def numerical_tab():
         unsafe_allow_html=True,
     )
 
-    preprocessor_path = model_file("numerical_outputs/preprocessor.joblib")
-    linear_path = model_file("numerical_outputs/linear_regression.joblib")
-    knn_path = model_file("numerical_outputs/best_knn.joblib")
+    preprocessor_path = NUMERICAL_DIR / "preprocessor.pkl"
+    linear_path = NUMERICAL_DIR / "linear_regression.pkl"
+    knn_path = NUMERICAL_DIR / "knn_regressor.pkl"
 
     numerical_files_ready = all(
         path.exists() for path in (preprocessor_path, linear_path, knn_path)
@@ -273,10 +277,7 @@ def numerical_tab():
 
     if not numerical_files_ready:
         st.warning("One or more numerical model files are missing.")
-        st.markdown(
-            "Put these three files inside the `numerical_outputs` folder: "
-            "`preprocessor.joblib`, linear_regression.joblib, and best_knn.joblib."
-        )
+        st.markdown(f"Expected inside: `{NUMERICAL_DIR}`")
 
     with st.form("numerical_prediction_form"):
         st.markdown("#### Time and calendar information")
@@ -328,7 +329,7 @@ def numerical_tab():
         if not numerical_files_ready:
             st.error(
                 "The numerical model files are missing. "
-                "Check the numerical_outputs folder."
+                "Check the part_a_numerical/models folder."
             )
             return
 
@@ -355,7 +356,10 @@ def numerical_tab():
             import pandas as pd
 
             input_frame = pd.DataFrame([input_data])
-            processed = preprocessor.transform(input_frame)
+            processed = pd.DataFrame(
+                preprocessor.transform(input_frame),
+                columns=preprocessor.get_feature_names_out(),
+            )
 
             if model_choice == "Linear Regression":
                 model = linear_model
@@ -401,9 +405,7 @@ def image_tab():
 
     try:
         if model_choice == "Logistic Regression":
-            path = model_file(
-                "member3_outputs/member3_logistic_regression_bundle.joblib"
-            )
+            path = FLOWERS_DIR / "member3_logistic_regression_bundle.joblib"
             if not path.exists():
                 show_missing_model(path, "Logistic Regression")
                 return
@@ -411,7 +413,7 @@ def image_tab():
             prediction, confidence = predict_with_logistic(image_bytes, bundle)
 
         elif model_choice == "KNN Classifier":
-            path = model_file("member4_outputs/member4_knn_bundle.joblib")
+            path = FLOWERS_DIR / "member4_knn_bundle.joblib"
             if not path.exists():
                 show_missing_model(path, "KNN")
                 return
@@ -419,7 +421,10 @@ def image_tab():
             prediction, confidence = predict_with_knn(image_bytes, bundle)
 
         else:
-            path = model_file("member4_outputs/member4_kmeans_bundle.joblib")
+            path = next(
+                FLOWERS_DIR.glob("member4_kmeans_bundle*.joblib"),
+                FLOWERS_DIR / "member4_kmeans_bundle.joblib",
+            )
             if not path.exists():
                 show_missing_model(path, "K-Means")
                 return
@@ -441,31 +446,29 @@ def image_tab():
         st.error(f"Could not classify this image: {error}")
 
 
-def load_text_model(model_name):
+TEXT_MODELS = {
+    "Best model": "linear_svm.joblib",
+    "Logistic Regression": "logistic_regression.joblib",
+    "Linear SVM": "linear_svm.joblib",
+    "Voting Ensemble": "ensemble_voting.joblib",
+}
 
-    module_path = BASE_DIR / "text_classification.py"
-    if module_path.exists():
-        import importlib.util
 
-        spec = importlib.util.spec_from_file_location(
-            "text_classification", module_path
-        )
-        module = importlib.util.module_from_spec(spec)
+def clean_text(text):
+    return text.lower()
+
+
+def load_voting_model(path):
+    if "text_classification" not in sys.modules:
+        module = types.ModuleType("text_classification")
+        module.clean_text = clean_text
         sys.modules["text_classification"] = module
-        spec.loader.exec_module(module)
+    return load_bundle(path)
 
-    model_paths = {
-        "Logistic Regression": "models/logistic_regression.joblib",
-        "Linear SVM": "models/linear_svm.joblib",
-        "Voting Ensemble": "models/ensemble_voting.joblib",
-        "Best model": "models/best_model.joblib",
-    }
 
-    path = model_file(model_paths[model_name])
-    if not path.exists():
-        return None, path
-
-    return load_bundle(path), path
+@st.cache_resource
+def prepare_nltk():
+    text_preprocessing.download_nltk_data()
 
 
 def text_tab():
@@ -484,7 +487,7 @@ def text_tab():
 
     model_choice = st.selectbox(
         "Choose a model",
-        ["Best model", "Logistic Regression", "Linear SVM", "Voting Ensemble"],
+        list(TEXT_MODELS),
     )
 
     if not st.button("Check message", type="primary"):
@@ -495,26 +498,33 @@ def text_tab():
         return
 
     try:
-        model, path = load_text_model(model_choice)
-        if model is None:
+        path = TEXT_DIR / TEXT_MODELS[model_choice]
+        if not path.exists():
             show_missing_model(path, "text classification")
             return
 
-        prediction = str(model.predict([message])[0]).strip().lower()
+        if model_choice == "Voting Ensemble":
+            model = load_voting_model(path)
+            prediction = str(model.predict([message])[0]).strip().lower()
+        else:
+            vectorizer_path = TEXT_DIR / "tfidf_vectorizer.joblib"
+            if not vectorizer_path.exists():
+                show_missing_model(vectorizer_path, "text classification")
+                return
+
+            prepare_nltk()
+            processed = text_preprocessing.full_pipeline(message)
+            vector = load_bundle(vectorizer_path).transform([processed])
+            label = int(load_bundle(path).predict(vector)[0])
+            prediction = "spam" if label == 1 else "ham"
 
         if prediction == "spam":
             st.error("This message was classified as SPAM.")
         elif prediction == "ham":
             st.success("This message was classified as HAM (normal message).")
-        else:
-            st.info(f"Model prediction: {prediction}")
 
     except Exception as error:
-        st.error(
-            "Could not load or run the text model. Make sure "
-            "`text_classification.py` is beside the app and the required "
-            f"packages are installed.\n\nDetails: {error}"
-        )
+        st.error(f"Could not run the text model: {error}")
 
 
 def main():

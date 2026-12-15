@@ -1,0 +1,4 @@
+model,features,hyperparameter,train_acc,val_acc
+Logistic Regression,HOG + HSV hist + LBP (12068),C = 0.0001,0.9230371900826446,0.7927710843373494
+KNN,HOG + HSV hist + LBP (12068),"PCA = 400 + LDA, k = 11, weights = uniform",0.8463326446280992,0.7831325301204819
+K-Means,HOG + HSV hist + LBP (12068),"PCA = 100, n_clusters = 3",0.48088842975206614,0.4987951807228916

@@ -1,0 +1,7 @@
+Model,Accuracy,Precision (weighted),Recall (weighted),F1 (weighted)
+Logistic Regression,0.8173,0.8245,0.8173,0.8189
+KNN,0.7716,0.7776,0.7716,0.7728
+Gradient Boosting,0.7452,0.7475,0.7452,0.7462
+Soft Voting (ensemble),0.8101,0.8157,0.8101,0.8113
+Scratch (NumPy),0.8029,0.8185,0.8029,0.8056
+scikit-learn LogisticRegression,0.8173,0.8245,0.8173,0.8189
